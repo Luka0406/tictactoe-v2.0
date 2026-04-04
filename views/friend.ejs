@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title><%= title %></title>
+    <link rel='stylesheet' href='/stylesheets/style.css' />
+</head>
+<body>
+<main class="menu">
+    <h1><%= title %></h1>
+    <p>Create a private room code or join one from a friend.</p>
+
+    <section class="player-panel">
+        <div class="status-card" id="friend-status">Create a room or enter a code to join.</div>
+        <div class="status-card hidden" id="friend-code-card"></div>
+        <div class="status-card hidden" id="next"></div>
+
+        <div id="room-code-section">
+            <label class="field-label" for="room-code">Friend room code</label>
+            <input class="text-input" id="room-code" type="text" maxlength="6" autocomplete="off" placeholder="Enter code" />
+        </div>
+
+        <section class="game-board hidden" id="board"></section>
+
+        <div class="menu-buttons">
+            <button class="menu-button" id="create-room" type="button">Create room</button>
+            <button class="menu-button" id="join-room" type="button">Join room</button>
+            <button class="menu-button menu-button-secondary hidden" id="cancel-room" type="button">Cancel room</button>
+            <button class="menu-button hidden" id="rematch" type="button">Rematch</button>
+            <button class="menu-button menu-button-secondary hidden" id="decline-rematch" type="button">Decline rematch</button>
+            <button class="menu-button hidden" id="play-again" type="button">New room</button>
+            <a class="menu-button" href="/">Back to menu</a>
+        </div>
+    </section>
+</main>
+<script src="/socket.io/socket.io.js"></script>
+<script src="/javascripts/friend.js"></script>
+</body>
+</html>

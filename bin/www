@@ -1,0 +1,336 @@
+#!/usr/bin/env node
+
+/**
+ * Module dependencies.
+ */
+
+var app = require('../app');
+var debug = require('debug')('tictactoe-v2.0:server');
+var http = require('http');
+var socketIo = require('socket.io');
+var Matchmaker = require('../services/Matchmaker');
+
+/**
+ * Get port from environment and store in Express.
+ */
+
+var port = normalizePort(process.env.PORT || '3000');
+app.set('port', port);
+
+/**
+ * Create HTTP server.
+ */
+
+var server = http.createServer(app);
+var io = socketIo(server);
+
+var matchmaker = new Matchmaker();
+
+function emitMatchFound(game, roomCode) {
+  game.getPlayerData().forEach(function(player) {
+    player.socket.join(game.id);
+    player.socket.emit('match-found', Object.assign({}, player.payload, {
+      roomCode: roomCode || null,
+    }));
+  });
+}
+
+function startRematch(game, acceptingSocketId) {
+  var rematchGame;
+
+  Object.values(game.players).forEach(function(playerSocket) {
+    playerSocket.leave(game.id);
+  });
+
+  rematchGame = matchmaker.createRematch(game, acceptingSocketId);
+  emitMatchFound(rematchGame, null);
+}
+
+io.on('connection', function(socket) {
+  console.log('Player connected');
+  socket.emit('queue-status', { status: 'idle' });
+
+  socket.on('join-queue', function() {
+    var game = matchmaker.addPlayer(socket);
+
+    if (!game) {
+      socket.emit('queue-status', { status: 'waiting' });
+      return;
+    }
+
+    emitMatchFound(game, null);
+  });
+
+  socket.on('create-friend-room', function() {
+    var existingRoom = matchmaker.getFriendRoomByPlayer(socket.id);
+    var roomCode = existingRoom ? existingRoom.code : matchmaker.createFriendRoom(socket);
+
+    if (!roomCode) {
+      socket.emit('friend-room-error', { message: 'Unable to create a friend room right now.' });
+      return;
+    }
+
+    socket.emit('friend-room-created', { roomCode: roomCode });
+  });
+
+  socket.on('join-friend-room', function(data) {
+    var result = matchmaker.joinFriendRoom(data && data.roomCode, socket);
+
+    if (!result.ok) {
+      if (result.reason === 'not-found') {
+        socket.emit('friend-room-error', { message: 'Room code not found.' });
+        return;
+      }
+
+      if (result.reason === 'same-player') {
+        socket.emit('friend-room-error', { message: 'Open the join link on another browser or device.' });
+        return;
+      }
+
+      socket.emit('friend-room-error', { message: 'You are already busy in another game or room.' });
+      return;
+    }
+
+    emitMatchFound(result.game, result.roomCode);
+  });
+
+  socket.on('make-move', function(data) {
+    var game = matchmaker.games.get(data.gameId);
+    var result;
+
+    if (!game) {
+      return;
+    }
+
+    result = game.makeMove(socket.id, data.index);
+
+    if (!result.ok) {
+      return;
+    }
+
+    io.to(game.id).emit('game-updated', result.state);
+  });
+
+  socket.on('request-rematch', function(data) {
+    var game = matchmaker.games.get(data.gameId);
+    var result;
+    var symbol;
+    var opponentSymbol;
+    var opponentSocket;
+
+    if (!game) {
+      return;
+    }
+
+    result = game.requestRematch(socket.id);
+
+    if (!result.ok) {
+      return;
+    }
+
+    if (result.incomingPending) {
+      startRematch(game, socket.id);
+      return;
+    }
+
+    if (result.alreadyPending) {
+      socket.emit('rematch-requested');
+      return;
+    }
+
+    symbol = game.getSymbolBySocketId(socket.id);
+    opponentSymbol = game.getOpponentSymbol(symbol);
+    opponentSocket = game.players[opponentSymbol];
+
+    socket.emit('rematch-requested');
+
+    if (opponentSocket) {
+      opponentSocket.emit('rematch-request-received');
+    }
+  });
+
+  socket.on('accept-rematch', function(data) {
+    var game = matchmaker.games.get(data.gameId);
+    var result;
+    var rematchGame;
+
+    if (!game) {
+      return;
+    }
+
+    result = game.acceptRematch(socket.id);
+
+    if (!result.ok) {
+      return;
+    }
+
+    startRematch(game, socket.id);
+  });
+
+  socket.on('decline-rematch', function(data) {
+    var game = matchmaker.games.get(data.gameId);
+    var result;
+    var symbol;
+    var opponentSymbol;
+    var opponentSocket;
+
+    if (!game) {
+      return;
+    }
+
+    result = game.declineRematch(socket.id);
+
+    if (!result.ok) {
+      return;
+    }
+
+    symbol = game.getSymbolBySocketId(socket.id);
+    opponentSymbol = game.getOpponentSymbol(symbol);
+    opponentSocket = game.players[opponentSymbol];
+
+    socket.emit('rematch-declined');
+
+    if (opponentSocket) {
+      opponentSocket.emit('rematch-declined');
+    }
+  });
+
+  socket.on('leave-current-game', function(data) {
+    var game = matchmaker.games.get(data && data.gameId);
+    var symbol;
+    var opponentSymbol;
+    var opponentSocket;
+
+    if (!game) {
+      return;
+    }
+
+    symbol = game.getSymbolBySocketId(socket.id);
+
+    if (!symbol) {
+      return;
+    }
+
+    opponentSymbol = game.getOpponentSymbol(symbol);
+    opponentSocket = game.players[opponentSymbol];
+
+    socket.leave(game.id);
+
+    if (opponentSocket) {
+      opponentSocket.leave(game.id);
+      opponentSocket.emit('opponent-left');
+    }
+
+    matchmaker.removeGame(game.id);
+  });
+
+  socket.on('leave-queue', function() {
+    matchmaker.removePlayer(socket.id);
+    socket.emit('queue-status', { status: 'idle' });
+  });
+
+  socket.on('leave-friend-room', function() {
+    var room = matchmaker.removeFriendRoomByPlayer(socket.id);
+
+    if (room) {
+      socket.emit('friend-room-closed');
+    }
+  });
+
+  socket.on('disconnect', function() {
+    var game = matchmaker.getGameByPlayer(socket.id);
+    var room = matchmaker.removeFriendRoomByPlayer(socket.id);
+    var symbol;
+    var opponentSymbol;
+    var opponentSocket;
+
+    matchmaker.removePlayer(socket.id);
+
+    if (game) {
+      symbol = game.getSymbolBySocketId(socket.id);
+      opponentSymbol = game.getOpponentSymbol(symbol);
+      opponentSocket = game.players[opponentSymbol];
+
+      if (opponentSocket) {
+        opponentSocket.leave(game.id);
+        opponentSocket.emit('opponent-left');
+      }
+
+      matchmaker.removeGame(game.id);
+    }
+
+    if (room) {
+      socket.emit('friend-room-closed');
+    }
+
+    console.log('Player disconnected');
+  });
+});
+
+/**
+ * Listen on provided port, on all network interfaces.
+ */
+
+server.listen(port);
+server.on('error', onError);
+server.on('listening', onListening);
+
+/**
+ * Normalize a port into a number, string, or false.
+ */
+
+function normalizePort(val) {
+  var port = parseInt(val, 10);
+
+  if (isNaN(port)) {
+    // named pipe
+    return val;
+  }
+
+  if (port >= 0) {
+    // port number
+    return port;
+  }
+
+  return false;
+}
+
+/**
+ * Event listener for HTTP server "error" event.
+ */
+
+function onError(error) {
+  if (error.syscall !== 'listen') {
+    throw error;
+  }
+
+  var bind = typeof port === 'string'
+    ? 'Pipe ' + port
+    : 'Port ' + port;
+
+  // handle specific listen errors with friendly messages
+  switch (error.code) {
+    case 'EACCES':
+      console.error(bind + ' requires elevated privileges');
+      process.exit(1);
+      break;
+    case 'EADDRINUSE':
+      console.error(bind + ' is already in use');
+      process.exit(1);
+      break;
+    default:
+      throw error;
+  }
+}
+
+/**
+ * Event listener for HTTP server "listening" event.
+ */
+
+function onListening() {
+  var addr = server.address();
+  var bind = typeof addr === 'string'
+    ? 'pipe ' + addr
+    : 'port ' + addr.port;
+  debug('Listening on ' + bind);
+}

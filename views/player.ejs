@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title><%= title %></title>
+    <link rel='stylesheet' href='/stylesheets/style.css' />
+</head>
+<body>
+<main class="menu">
+    <h1><%= title %></h1>
+    <p>This is the player matching page.</p>
+
+    <section class="player-panel">
+        <div class="status-card" id="loading">Press start to find a random player.</div>
+
+        <div class="status-card" id="next">Waiting to start a match.</div>
+
+        <section class="game-board hidden" id="board"></section>
+
+        <div class="menu-buttons">
+            <button class="menu-button" id="start" type="button">Find random player</button>
+            <button class="menu-button menu-button-secondary hidden" id="leave" type="button">Leave queue</button>
+            <button class="menu-button hidden" id="rematch" type="button">Rematch</button>
+            <button class="menu-button menu-button-secondary hidden" id="decline-rematch" type="button">Decline rematch</button>
+            <button class="menu-button hidden" id="new-match" type="button">Find another player</button>
+            <a class="menu-button" href="/">Back to menu</a>
+        </div>
+    </section>
+</main>
+<script src="/socket.io/socket.io.js"></script>
+<script src="/javascripts/player.js"></script>
+</body>
+</html>
